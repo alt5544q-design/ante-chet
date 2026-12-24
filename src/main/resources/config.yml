@@ -1,0 +1,17 @@
+# عدد المخالفات قبل ما التنبيه يوصل للإدارة
+alert-after: 3
+# 0 = مفيش باند تلقائي (الأفضل لحد ما تجرب)
+auto-ban-after: 0
+auto-ban-minutes: 1440
+fly:
+  enabled: true
+  max-air-moves: 25
+speed:
+  enabled: true
+  max-blocks-per-second: 11.0
+reach:
+  enabled: true
+  tolerance: 0.6
+autototem:
+  enabled: true
+  min-reaction-ms: 100
