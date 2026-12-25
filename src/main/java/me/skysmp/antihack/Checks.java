@@ -43,6 +43,8 @@ public final class Checks implements Listener {
         long exemptUntil = System.currentTimeMillis() + 3000;
         long poppedAt;
         Location safe;
+        Location windowFrom;
+        boolean setback;
         final Map<String, Integer> flags = new HashMap<>();
     }
 
@@ -86,9 +88,9 @@ public final class Checks implements Listener {
                 staff.sendMessage(Component.text(text, NamedTextColor.GOLD));
             }
         }
-        int limit = plugin.getConfig().getInt("auto-ban-after", 0);
-        if (limit > 0 && count >= limit && bans.get(p.getUniqueId()) == null) {
-            long minutes = plugin.getConfig().getLong("auto-ban-minutes", 1440);
+        int limit = plugin.getConfig().getInt("auto-ban.after", 3);
+        if (plugin.getConfig().getBoolean("auto-ban.enabled", false) && count >= limit && bans.get(p.getUniqueId()) == null) {
+            long minutes = plugin.getConfig().getLong("auto-ban.minutes", 1440);
             // نأجل الطرد لحد ما الحدث الحالي يخلص
             Bukkit.getScheduler().runTask(plugin, () -> bans.ban(p.getUniqueId(), p.getName(),
                     "هاك: " + check, "AntiHack", minutes * 60_000L));
@@ -98,6 +100,7 @@ public final class Checks implements Listener {
     private void reset(Data d, long exemptMillis) {
         d.airMoves = 0;
         d.distance = 0;
+        d.windowFrom = null;
         d.windowStart = System.currentTimeMillis();
         d.exemptUntil = Math.max(d.exemptUntil, d.windowStart + exemptMillis);
     }
@@ -110,6 +113,11 @@ public final class Checks implements Listener {
     @EventHandler(ignoreCancelled = true)
     public void onTeleport(PlayerTeleportEvent e) {
         Data d = data(e.getPlayer());
+        if (d.setback && e.getCause() == PlayerTeleportEvent.TeleportCause.UNKNOWN
+                || d.setback && e.getCause() == PlayerTeleportEvent.TeleportCause.PLUGIN) {
+            d.setback = false;
+            return;
+        }
         d.safe = null;
         reset(d, 2000);
     }
@@ -132,8 +140,9 @@ public final class Checks implements Listener {
                 }
             }
         }
-        // قوارب وشولكر وغيرهم
-        return !p.getNearbyEntities(1, 1.5, 1).isEmpty();
+        // قوارب وشولكر بس، مش أي entity
+        return p.getNearbyEntities(1, 1.5, 1).stream()
+                .anyMatch(en -> en instanceof org.bukkit.entity.Boat || en instanceof org.bukkit.entity.Shulker);
     }
 
     private boolean specialMovement(Player p) {
@@ -161,6 +170,7 @@ public final class Checks implements Listener {
         if (now < d.exemptUntil) {
             d.airMoves = 0;
             d.distance = 0;
+            d.windowFrom = null;
             d.windowStart = now;
             return;
         }
@@ -173,16 +183,17 @@ public final class Checks implements Listener {
             if (ground) {
                 d.airMoves = 0;
                 d.safe = to.clone();
-            } else if (dy > -0.08 && (dx != 0 || dy != 0 || dz != 0)) {
-                // واقف في الهوا أو طالع لفترة أطول من أي نطة
-                if (++d.airMoves > plugin.getConfig().getInt("fly.max-air-moves", 25)) {
+            } else if (dx != 0 || dy != 0 || dz != 0) {
+                // بعد المدة دي أي لاعب طبيعي بيكون بيقع بسرعة
+                if (++d.airMoves > plugin.getConfig().getInt("fly.max-air-moves", 25) && dy > -0.5) {
                     flag(p, "fly", "طيران");
                     d.airMoves = 0;
-                    if (d.safe != null && d.safe.getWorld() == to.getWorld()) e.setTo(d.safe);
+                    if (d.safe != null && d.safe.getWorld() == to.getWorld()) {
+                        d.setback = true;
+                        e.setTo(d.safe);
+                    }
                     return;
                 }
-            } else if (dy <= -0.08) {
-                d.airMoves = Math.max(0, d.airMoves - 1);
             }
         }
 
@@ -191,6 +202,11 @@ public final class Checks implements Listener {
             if (Tag.ICE.isTagged(below)) {
                 reset(d, 2000);
                 return;
+            }
+            if (d.windowFrom == null || d.windowFrom.getWorld() != from.getWorld()) {
+                d.windowFrom = from.clone();
+                d.windowStart = now;
+                d.distance = 0;
             }
             d.distance += Math.hypot(dx, dz);
             long elapsed = now - d.windowStart;
@@ -203,9 +219,11 @@ public final class Checks implements Listener {
                 max *= Math.max(1, p.getWalkSpeed() / 0.2);
                 if (perSecond > max) {
                     flag(p, "speed", String.format("%.1f b/s", perSecond));
-                    e.setTo(from);
+                    d.setback = true;
+                    e.setTo(d.windowFrom);
                 }
                 d.distance = 0;
+                d.windowFrom = null;
                 d.windowStart = now;
             }
         }
